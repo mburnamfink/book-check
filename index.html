@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Do I Own It?</title>
+<style>
+:root{--bg:#faf8f4;--fg:#222;--mut:#6b6b6b;--card:#fff;--line:#e3ded5;--yes:#1f7a3a;--maybe:#a66a00;--no:#8a8a8a;--acc:#3a5a8c}
+@media (prefers-color-scheme:dark){:root{--bg:#17171a;--fg:#e8e6e1;--mut:#9a978f;--card:#222226;--line:#34343a;--yes:#5cc77a;--maybe:#e0a840;--no:#8a8a8a;--acc:#8fb0e6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:1.3rem;margin:.2rem 0 1rem}
+form{display:grid;gap:8px}
+input{width:100%;padding:12px;font-size:1rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}
+button{padding:12px;font-size:1rem;border:0;border-radius:8px;background:var(--acc);color:#fff;font-weight:600}
+.verdicts{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}
+.v{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;text-align:center}
+.v b{display:block;font-size:1.6rem;text-transform:uppercase}
+.v small{color:var(--mut)}
+.yes{color:var(--yes)}.maybe{color:var(--maybe)}.no{color:var(--no)}
+ul{list-style:none;padding:0;margin:0}
+li{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:8px}
+li .t{font-weight:600}
+li .m{color:var(--mut);font-size:.88rem}
+.tag{font-size:.75rem;font-weight:700;text-transform:uppercase;margin-right:6px}
+a{color:var(--acc)}
+footer{color:var(--mut);font-size:.8rem;margin-top:24px}
+h2{font-size:1.05rem;margin:28px 0 10px}
+select{width:100%;padding:12px;font-size:1rem;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button.sec{background:transparent;color:var(--acc);border:1px solid var(--acc)}
+button.del{padding:4px 10px;font-size:.8rem;background:transparent;color:var(--mut);border:1px solid var(--line);float:right}
+#msg{margin:8px 0;font-weight:600}
+details summary{cursor:pointer;color:var(--acc);font-weight:600;margin-top:24px}
+</style>
+</head>
+<body>
+<main>
+<h1>Do I already own it?</h1>
+<form id="f">
+  <input id="title" name="title" placeholder="Title" autocomplete="off" autofocus required>
+  <input id="author" name="author" placeholder="Author (optional, helps)" autocomplete="off">
+  <button>Check</button>
+</form>
+<div id="out"></div>
+
+<details id="adddetails">
+<summary>Add a book</summary>
+<form id="addf" style="margin-top:10px">
+  <input id="a_title" placeholder="Title" required autocomplete="off">
+  <input id="a_authors" placeholder="Author(s)" autocomplete="off">
+  <div class="row">
+    <select id="a_where">
+      <option>Kindle</option><option>Kobo</option><option>Physical</option>
+      <option>Humble Bundle</option><option>Other</option>
+    </select>
+    <input id="a_isbn" placeholder="ISBN (optional)" autocomplete="off" inputmode="numeric">
+  </div>
+  <input id="a_notes" placeholder="Notes (optional)" autocomplete="off">
+  <button>Add to library</button>
+</form>
+<div id="msg"></div>
+</details>
+
+<h2>Recently added</h2>
+<ul id="recent"></ul>
+<footer id="status"></footer>
+</main>
+<script>
+const base = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const label = {yes:'Yes', maybe:'Maybe', no:'No'};
+
+async function check(title, author) {
+  const r = await fetch(base + 'check?' + new URLSearchParams({title, author}));
+  const d = await r.json();
+  if (d.error) { $('out').innerHTML = `<p>${esc(d.error)}</p>`; return; }
+  const where = d.owned_where.length ? d.owned_where.join(', ') : '';
+  let h = `<div class="verdicts">
+    <div class="v"><small>Owned</small><b class="${d.owned}">${label[d.owned]}</b><small>${esc(where)}</small></div>
+    <div class="v"><small>Read / reviewed</small><b class="${d.read}">${label[d.read]}</b></div></div>`;
+  if (d.matches.length) {
+    h += '<ul>' + d.matches.map(m => {
+      const bits = m.kind === 'owned'
+        ? [m.where, m.notes, m.isbn && 'ISBN ' + m.isbn, m.source !== 'sheet' && `added ${m.added_at.slice(0,10)} (${m.source})`]
+        : [m.format !== 'book' && m.format, m.date_reviewed && 'reviewed ' + m.date_reviewed, m.rating && '★ ' + m.rating];
+      const link = m.kind === 'owned' && m.link ? ` · <a href="${esc(m.link)}" target="_blank" rel="noopener">Amazon</a>` : '';
+      return `<li><span class="tag ${m.verdict}">${m.kind === 'owned' ? 'own' : 'read'} · ${m.verdict}</span>
+        <div class="t">${esc(m.title)}</div>
+        <div class="m">${esc(m.authors)}${bits.filter(Boolean).map(b => ' · ' + esc(b)).join('')}${link}</div></li>`;
+    }).join('') + '</ul>';
+  } else h += '<p class="no">No close matches in your library or reviews.</p>';
+  if (d.owned !== 'yes') h += '<button class="sec" id="bought" type="button">I bought it — add to library</button>';
+  $('out').innerHTML = h;
+  const b = $('bought');
+  if (b) b.onclick = () => {
+    $('a_title').value = title; $('a_authors').value = author;
+    $('adddetails').open = true; $('a_where').focus();
+    $('adddetails').scrollIntoView({behavior: 'smooth'});
+  };
+}
+
+$('f').addEventListener('submit', e => {
+  e.preventDefault();
+  const t = $('title').value.trim(), a = $('author').value.trim();
+  history.replaceState(null, '', '?' + new URLSearchParams({title: t, author: a}));
+  check(t, a);
+});
+
+const p = new URLSearchParams(location.search);
+// Android share sheet / bookmarklets: ?text= or ?q= "Title by Author"
+const shared = p.get('q') || p.get('text');
+if (p.get('title')) { $('title').value = p.get('title'); $('author').value = p.get('author') || ''; check($('title').value, $('author').value); }
+else if (shared) {
+  const m = shared.match(/^(.*?)\s+(?:by|-|—|–)\s+(.+)$/i);
+  $('title').value = m ? m[1] : shared; $('author').value = m ? m[2] : '';
+  check($('title').value, $('author').value);
+}
+
+async function post(path, body) {
+  const r = await fetch(base + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  return [r.status, await r.json()];
+}
+
+async function addBook(force) {
+  const body = {title: $('a_title').value.trim(), authors: $('a_authors').value.trim(),
+    where: $('a_where').value, isbn: $('a_isbn').value.trim(), notes: $('a_notes').value.trim()};
+  if (force) body.force = 1;
+  const [code, d] = await post('add', body);
+  if (code === 409) {
+    const m = d.check.matches.find(x => x.kind === 'owned');
+    if (confirm(`Looks like you already own "${m.title}" (${m.where}). Add anyway?`)) return addBook(true);
+    $('msg').textContent = 'Not added.'; return;
+  }
+  if (code !== 200) { $('msg').textContent = d.error || 'Error'; return; }
+  $('msg').textContent = `Added "${d.title}".`;
+  $('addf').reset(); loadRecent();
+}
+$('addf').addEventListener('submit', e => { e.preventDefault(); addBook(false); });
+
+async function loadRecent() {
+  const rows = await (await fetch(base + 'recent')).json();
+  $('recent').innerHTML = rows.length ? rows.map(r => `<li><button class="del" data-id="${r.id}">delete</button>
+    <div class="t">${esc(r.title)}</div>
+    <div class="m">${esc(r.authors)} · ${esc(r.where_)} · ${esc(r.added_at.slice(0,10))} · ${esc(r.source)}</div></li>`).join('')
+    : '<li class="m">Nothing added since the sheet import.</li>';
+}
+$('recent').addEventListener('click', async e => {
+  const id = e.target.dataset?.id;
+  if (!id || !confirm('Delete this entry?')) return;
+  await post('delete', {id: +id}); loadRecent();
+});
+loadRecent();
+
+fetch(base + 'status').then(r => r.json()).then(s => {
+  $('status').textContent = `${s.owned_count} owned · ${s.read_count} reviewed · refreshed ${s.refreshed}` +
+    (s.reviews !== 'ok' ? ` · reviews: ${s.reviews}` : '') + ` · mail: ${s.mail}`;
+}).catch(() => {});
+</script>
+</body>
+</html>

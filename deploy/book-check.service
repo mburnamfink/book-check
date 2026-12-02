@@ -1,0 +1,18 @@
+# systemd user unit: cp to ~/.config/systemd/user/, adjust paths, then
+#   systemctl --user daemon-reload && systemctl --user enable --now book-check
+# (run `loginctl enable-linger $USER` so it starts at boot without a login)
+[Unit]
+Description=book-check: do I already own this book?
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/dev/book-check
+ExecStart=/usr/bin/python3 %h/dev/book-check/bookcheck.py
+# Environment=BOOKCHECK_PORT=8788
+# Environment=BOOKCHECK_REVIEWS_REPO=https://github.com/you/your-review-site.git
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
