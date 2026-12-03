@@ -11,7 +11,8 @@ Stdlib only. Endpoints:
   GET  /check?title=&author=   JSON verdict (also accepts q="Title by Author")
   GET  /recent                 JSON: most recently added owned books
   GET  /next                   reading-suggestions page
-  GET  /suggest?exclude=k,k    JSON: six unread owned books with summary + public rating
+  GET  /suggest?exclude=k,k&short=0..3   JSON: six unread owned books (summary, rating, pages);
+                               short>0 favours shorter books
   GET  /suggest-status         JSON: metadata enrichment progress
   POST /dismiss  {key, title, reason}   drop a suggestion ("read" / "not interested")
   GET  /status                 JSON source stats
@@ -415,7 +416,8 @@ class H(BaseHTTPRequestHandler):
             self._send(200, json.dumps(REC.enrich_status(), indent=1))
         elif path.endswith("/suggest"):
             ex = [k for k in qs.get("exclude", "").split(",") if k]
-            self._send(200, json.dumps(REC.pick(int(qs.get("n", 6)), ex), indent=1))
+            short = min(max(float(qs.get("short", 0) or 0), 0.0), 3.0)
+            self._send(200, json.dumps(REC.pick(int(qs.get("n", 6)), ex, short), indent=1))
         elif path.endswith("/next"):
             self._send(200, NEXT_PAGE.read_bytes(), "text/html")
         elif path.endswith("/recent"):

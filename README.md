@@ -34,7 +34,8 @@ a private network such as Tailscale. **There is no authentication**, so don't ex
   [Hardcover](https://hardcover.app) (needs a free API token) and Open Library, both matched on main title
   plus author surname with a fuzzy author check. It's cached in `book_meta` for 90 days, and a background
   thread slowly fills it in for the whole unread pile. The rating weight shrinks toward 3.8 when there are
-  few votes, then scales as `exp(1.4 × (rating − 3.8))`.
+  few votes, then scales as `exp(1.4 × (rating − 3.8))`. Page counts (Hardcover `books_by_pk.pages`, else Open Library's median) are shown,
+  and the Length control (`short=0..3`) multiplies the weight by `(350 / pages) ^ (short / 2)`; unknown lengths are neutral.
 - **Matching:** the main title (subtitle, series and edition stripped) is fuzzy-matched with `difflib`.
   Author surname overlap confirms or blocks a match. "yes" means a strong title match with no conflicting author.
 
@@ -81,7 +82,7 @@ Environment variables: `BOOKCHECK_PORT`, `BOOKCHECK_REVIEWS_REPO`, `BOOKCHECK_SE
 | `POST /add` `{title, authors, where, isbn?, notes?, link?, force?}` | 409 if already owned unless `force=1` |
 | `POST /delete` `{id}` · `GET /recent` · `GET /status` | |
 | `POST /refresh` | pull reviews and check mail now |
-| `GET /suggest?exclude=k1,k2` | six unread picks with summary, rating, where owned |
+| `GET /suggest?exclude=k1,k2&short=0..3` | six unread picks with summary, rating, pages, where owned |
 | `POST /dismiss` `{key, title, reason}` · `GET /suggest-status` | |
 
 The page also accepts `?title=&author=`, `?q=` or `?text=`, so a bookmark or share link can pre-fill it and run the check.

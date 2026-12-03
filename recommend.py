@@ -99,7 +99,7 @@ def author_ok(want, got_names):
 
 
 # ---------------------------------------------------------------- sources
-OL_FIELDS = "key,title,author_name,first_publish_year,ratings_average,ratings_count,cover_i,subject"
+OL_FIELDS = "key,title,author_name,first_publish_year,ratings_average,ratings_count,cover_i,subject,number_of_pages_median"
 
 
 def fetch_openlibrary(title, author):
@@ -119,6 +119,8 @@ def fetch_openlibrary(title, author):
            "ol_authors": ", ".join(d.get("author_name", [])[:3])}
     if d.get("ratings_count"):
         out["ol_rating"], out["ol_count"] = round(d["ratings_average"], 2), d["ratings_count"]
+    if d.get("number_of_pages_median"):
+        out["ol_pages"] = d["number_of_pages_median"]
     if d.get("cover_i"):
         out["cover"] = f"https://covers.openlibrary.org/b/id/{d['cover_i']}-M.jpg"
     out["subjects"] = [s for s in d.get("subject", [])[:40] if len(s) < 30][:5]
@@ -132,16 +134,21 @@ def fetch_openlibrary(title, author):
 
 
 HC_QUERY = """query($q: String!) { search(query: $q, query_type: "Book", per_page: 3) { results } }"""
+HC_PAGES = """query($id: Int!) { books_by_pk(id: $id) { pages } }"""
+
+
+def hc_gql(query, variables, token):
+    res = http_json("https://api.hardcover.app/v1/graphql",
+                    data=json.dumps({"query": query, "variables": variables}).encode(),
+                    headers={"Content-Type": "application/json", "authorization": f"Bearer {token}"})
+    if res.get("errors"):
+        raise RuntimeError(res["errors"][0].get("message", "hardcover error"))
+    return res["data"]
 
 
 def fetch_hardcover(title, author, token):
     q = f"{main_title(title)} {surname(author)}".strip()
-    res = http_json("https://api.hardcover.app/v1/graphql",
-                    data=json.dumps({"query": HC_QUERY, "variables": {"q": q}}).encode(),
-                    headers={"Content-Type": "application/json", "authorization": f"Bearer {token}"})
-    if res.get("errors"):
-        raise RuntimeError(res["errors"][0].get("message", "hardcover error"))
-    results = res["data"]["search"]["results"]
+    results = hc_gql(HC_QUERY, {"q": q}, token)["search"]["results"]
     if isinstance(results, str):
         results = json.loads(results)
     docs = [h["document"] for h in results.get("hits", [])]
@@ -154,6 +161,12 @@ def fetch_hardcover(title, author, token):
            "year": doc.get("release_year")}
     if doc.get("ratings_count"):
         out["hc_rating"], out["hc_count"] = round(float(doc.get("rating") or 0), 2), doc["ratings_count"]
+    try:
+        pages = (hc_gql(HC_PAGES, {"id": int(doc["id"])}, token).get("books_by_pk") or {}).get("pages")
+        if pages:
+            out["hc_pages"] = int(pages)
+    except Exception:
+        pass
     img = doc.get("image") or {}
     if isinstance(img, dict) and img.get("url"):
         out["cover_hc"] = img["url"]
@@ -171,16 +184,16 @@ def get_meta(key, title, author, force=False):
         if age_days > META_TTL_DAYS:
             data, sources = {}, set()
     changed = False
-    if "ol" not in sources:
+    if "ol2" not in sources:  # (sources are versioned: "ol2"/"hc2" include page counts)
         try:
             data.update({k: v for k, v in fetch_openlibrary(title, author).items() if v})
-            sources.add("ol"); changed = True
+            sources.add("ol2"); changed = True
         except Exception as e:
             data["ol_error"] = str(e)[:100]
-    if token and "hc" not in sources:
+    if token and "hc2" not in sources:
         try:
             data.update({k: v for k, v in fetch_hardcover(title, author, token).items() if v})
-            sources.add("hc"); changed = True
+            sources.add("hc2"); changed = True
         except Exception as e:
             data["hc_error"] = str(e)[:100]
     if changed:
@@ -197,13 +210,27 @@ def public_rating(m):
     return max(opts, key=lambda o: o[1]) if opts else (None, 0, None)
 
 
-def weight(m):
-    r, n, _ = public_rating(m or {})
-    if not r:
-        return 1.0
-    # Shrink toward 3.8 with few votes, then favour higher ratings: 4.3 ~ 2x, 3.3 ~ 0.5x
-    adj = (r * n + 3.8 * 10) / (n + 10)
-    return math.exp((adj - 3.8) * 1.4)
+def pages_of(m):
+    return (m or {}).get("hc_pages") or (m or {}).get("ol_pages")
+
+
+def weight(m, short=0.0):
+    """Rating weight x length weight.
+
+    Rating: shrink toward 3.8 with few votes, then favour higher ratings (4.3 ~ 2x, 3.3 ~ 0.5x).
+    Length: short in 0..3. Multiplier is (350 / pages) ** (short / 2), so at short=2 a 175-page book is 2x
+    and a 700-page book is 0.5x. Unknown page counts are neutral.
+    """
+    m = m or {}
+    w = 1.0
+    r, n, _ = public_rating(m)
+    if r:
+        adj = (r * n + 3.8 * 10) / (n + 10)
+        w *= math.exp((adj - 3.8) * 1.4)
+    pg = pages_of(m)
+    if short and pg:
+        w *= (350 / max(pg, 60)) ** (short / 2)
+    return w
 
 
 # ---------------------------------------------------------------- candidates
@@ -251,12 +278,12 @@ class Recommender:
                     out[r["key"]] = json.loads(r["data"])
         return out
 
-    def pick(self, n=6, exclude=()):
+    def pick(self, n=6, exclude=(), short=0.0):
         pool = [b for b in self.unread() if b["key"] not in set(exclude)]
         meta = self.cached_meta([b["key"] for b in pool])
         chosen = []
         while pool and len(chosen) < n:
-            ws = [weight(meta.get(b["key"])) for b in pool]
+            ws = [weight(meta.get(b["key"]), short) for b in pool]
             i = random.choices(range(len(pool)), weights=ws)[0]
             chosen.append(pool.pop(i))
         with ThreadPoolExecutor(6) as ex:
@@ -270,7 +297,7 @@ class Recommender:
                 "where": sorted(b["where"]), "notes": sorted(b["notes"]), "amazon": b["link"],
                 "summary": m.get("hc_desc") or m.get("ol_desc") or "",
                 "rating": r, "rating_count": cnt, "rating_source": src,
-                "year": m.get("year"), "cover": m.get("cover_hc") or m.get("cover"),
+                "year": m.get("year"), "pages": pages_of(m), "cover": m.get("cover_hc") or m.get("cover"),
                 "subjects": m.get("subjects", []), "hardcover": m.get("hc_url"), "openlibrary": m.get("ol_url"),
             })
         return {"unread_count": len(pool) + len(chosen), "picks": out}
@@ -289,7 +316,7 @@ class Recommender:
                 with db() as con:
                     for r in con.execute("SELECT key, sources FROM book_meta"):
                         have[r["key"]] = set(r["sources"].split(","))
-                want = {"ol", "hc"} if hc_token() else {"ol"}
+                want = {"ol2", "hc2"} if hc_token() else {"ol2"}
                 todo = [b for b in pool if not want <= have.get(b["key"], set())]
                 random.shuffle(todo)
                 for b in todo:

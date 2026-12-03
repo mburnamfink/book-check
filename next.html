@@ -28,6 +28,13 @@ button.sec{background:transparent;color:var(--mut);border:1px solid var(--line);
 .acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.85rem}
 @media (max-width:480px){.card{grid-template-columns:64px 1fr}.cover,.nocover{width:64px;height:96px}}
 footer{color:var(--mut);font-size:.8rem;margin-top:20px}
+.controls{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;margin:4px 0 8px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg label{padding:7px 11px;font-size:.85rem;cursor:pointer;border-left:1px solid var(--line);color:var(--mut)}
+.seg label:first-child{border-left:0}
+.seg input{display:none}
+.seg input:checked+span{color:var(--fg);font-weight:700}
+.seg label:has(input:checked){background:var(--card)}
 </style>
 </head>
 <body>
@@ -36,7 +43,16 @@ footer{color:var(--mut);font-size:.8rem;margin-top:20px}
   <h1>What should I read next?</h1>
   <div><a href="./">← Check a book</a></div>
 </header>
-<button id="shuffle">Shuffle — six more</button>
+<div class="controls">
+  <button id="shuffle">Shuffle — six more</button>
+  <div><span class="mut" style="font-size:.85rem">Length:</span>
+  <div class="seg" id="short">
+    <label><input type="radio" name="short" value="0"><span>Any</span></label>
+    <label><input type="radio" name="short" value="1"><span>Shorter</span></label>
+    <label><input type="radio" name="short" value="2"><span>Short</span></label>
+    <label><input type="radio" name="short" value="3"><span>Shortest</span></label>
+  </div></div>
+</div>
 <div id="out"><p class="mut">Picking…</p></div>
 <footer id="status"></footer>
 </main>
@@ -45,6 +61,14 @@ const base = location.pathname.replace(/next\/?$/, '');
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let shown = [];
+let shortPref = '0';
+try { shortPref = localStorage.getItem('short') || '0'; } catch (e) {}
+document.querySelector(`#short input[value="${shortPref}"]`).checked = true;
+document.getElementById('short').addEventListener('change', e => {
+  shortPref = e.target.value;
+  try { localStorage.setItem('short', shortPref); } catch (err) {}
+  shown = []; load();
+});
 
 function card(p) {
   const cover = p.cover ? `<img class="cover" src="${esc(p.cover)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=nocover>no cover</div>'">`
@@ -57,7 +81,7 @@ function card(p) {
                  p.amazon && `<a href="${esc(p.amazon)}" target="_blank" rel="noopener">Amazon</a>`].filter(Boolean).join(' · ');
   return `<div class="card" data-key="${esc(p.key)}">${cover}<div>
     <div class="t">${esc(p.title)}</div>
-    <div class="a">${esc(p.authors)}${p.year ? ' · ' + p.year : ''}</div>
+    <div class="a">${esc(p.authors)}${p.year ? ' · ' + p.year : ''}${p.pages ? ' · ' + p.pages + ' pages' : ''}</div>
     <div class="meta">${p.where.map(w => `<span class="pill">${esc(w)}</span>`).join('')} ${rating}</div>
     ${p.notes.length ? `<div class="mut" style="font-size:.8rem;margin-bottom:6px">${esc(p.notes.join('; '))}</div>` : ''}
     <p class="sum">${p.summary ? esc(p.summary) : '<span class="mut">No summary found.</span>'}</p>
@@ -70,7 +94,7 @@ function card(p) {
 
 async function load() {
   $('out').innerHTML = '<p class="mut">Picking… (looking up summaries)</p>';
-  const d = await (await fetch(base + 'suggest?' + new URLSearchParams({exclude: shown.join(',')}))).json();
+  const d = await (await fetch(base + 'suggest?' + new URLSearchParams({exclude: shown.join(','), short: shortPref}))).json();
   shown = shown.concat(d.picks.map(p => p.key));
   $('out').innerHTML = d.picks.length ? d.picks.map(card).join('') : '<p>Nothing unread left. Impressive.</p>';
   window._picks = Object.fromEntries(d.picks.map(p => [p.key, p]));
