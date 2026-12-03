@@ -7,6 +7,10 @@ before you buy; it answers:
 - **Owned:** yes / maybe / no, and where (Kindle, Kobo, Physical, …)
 - **Read / reviewed:** yes / maybe / no, from a book-review site's Markdown files
 
+It also has a **"What should I read next?"** page (`/next`). It picks six unread books you own and shows
+each one's cover, a summary, the public rating with its vote count, and where you own it. Picks are random
+but weighted toward well-rated books.
+
 Pure Python standard library (3.11+), no dependencies. Meant to run on a home server and be reached over
 a private network such as Tailscale. **There is no authentication**, so don't expose it to the internet.
 
@@ -25,6 +29,12 @@ a private network such as Tailscale. **There is no authentication**, so don't ex
 - **Read books** come from a git repo of reviews (`content/reviews/<type>/<slug>/index.md` with YAML
   front matter: `title`, `authors: [{first, last, role}]`, `date_reviewed`, `rating`, `isbn`). It's
   sparse-cloned, so only the `index.md` files are downloaded, and pulled hourly.
+- **Suggestions** (`recommend.py`): unread means owned, not matching a review, and not dismissed
+  ("Already read" / "Not interested"). Prime borrows are skipped. Metadata comes from
+  [Hardcover](https://hardcover.app) (needs a free API token) and Open Library, both matched on main title
+  plus author surname with a fuzzy author check. It's cached in `book_meta` for 90 days, and a background
+  thread slowly fills it in for the whole unread pile. The rating weight shrinks toward 3.8 when there are
+  few votes, then scales as `exp(1.4 × (rating − 3.8))`.
 - **Matching:** the main title (subtitle, series and edition stripped) is fuzzy-matched with `difflib`.
   Author surname overlap confirms or blocks a match. "yes" means a strong title match with no conflicting author.
 
@@ -45,7 +55,12 @@ GMAIL_APP_PASSWORD=xxxxxxxxxxxxxxxx
 BACKFILL_SINCE=2026-01-01
 EOF
 
-# 3. Run (or install deploy/book-check.service as a systemd user unit)
+# 3. Optional ratings/summaries: Hardcover API token (https://hardcover.app/account/api).
+#    New tokens can take a few minutes to start working.
+install -m600 /dev/null ~/.config/book-check/hardcover.env
+echo 'HARDCOVER_TOKEN=...' > ~/.config/book-check/hardcover.env
+
+# 4. Run (or install deploy/book-check.service as a systemd user unit)
 BOOKCHECK_REVIEWS_REPO=https://github.com/you/your-reviews.git python3 bookcheck.py
 ```
 
@@ -56,7 +71,7 @@ tailscale serve --bg --set-path /books http://127.0.0.1:8788
 ```
 
 Environment variables: `BOOKCHECK_PORT`, `BOOKCHECK_REVIEWS_REPO`, `BOOKCHECK_SEED_CSV_URL`,
-`BOOKCHECK_IMAP_CONF`.
+`BOOKCHECK_IMAP_CONF`, `BOOKCHECK_HARDCOVER_CONF`.
 
 ## API
 
@@ -66,6 +81,8 @@ Environment variables: `BOOKCHECK_PORT`, `BOOKCHECK_REVIEWS_REPO`, `BOOKCHECK_SE
 | `POST /add` `{title, authors, where, isbn?, notes?, link?, force?}` | 409 if already owned unless `force=1` |
 | `POST /delete` `{id}` · `GET /recent` · `GET /status` | |
 | `POST /refresh` | pull reviews and check mail now |
+| `GET /suggest?exclude=k1,k2` | six unread picks with summary, rating, where owned |
+| `POST /dismiss` `{key, title, reason}` · `GET /suggest-status` | |
 
 The page also accepts `?title=&author=`, `?q=` or `?text=`, so a bookmark or share link can pre-fill it and run the check.
 

@@ -10,6 +10,10 @@ Stdlib only. Endpoints:
   GET  /                       mobile search + add page
   GET  /check?title=&author=   JSON verdict (also accepts q="Title by Author")
   GET  /recent                 JSON: most recently added owned books
+  GET  /next                   reading-suggestions page
+  GET  /suggest?exclude=k,k    JSON: six unread owned books with summary + public rating
+  GET  /suggest-status         JSON: metadata enrichment progress
+  POST /dismiss  {key, title, reason}   drop a suggestion ("read" / "not interested")
   GET  /status                 JSON source stats
   POST /add      {title, authors, where, notes?, isbn?, link?}  (JSON or form)
   POST /delete   {id}
@@ -21,6 +25,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 import mailimport
+import recommend
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
@@ -380,7 +385,9 @@ def split_q(q):
 
 
 # ---------------------------------------------------------------- HTTP
-PAGE = (HERE / "index.html")
+PAGE = HERE / "index.html"
+NEXT_PAGE = HERE / "next.html"
+REC = recommend.Recommender(LIB, lambda e: e.st)
 
 
 class H(BaseHTTPRequestHandler):
@@ -404,6 +411,13 @@ class H(BaseHTTPRequestHandler):
             self._send(200, json.dumps(LIB.check(title, author), indent=1))
         elif path.endswith("/status"):
             self._send(200, json.dumps(LIB.status, indent=1))
+        elif path.endswith("/suggest-status"):
+            self._send(200, json.dumps(REC.enrich_status(), indent=1))
+        elif path.endswith("/suggest"):
+            ex = [k for k in qs.get("exclude", "").split(",") if k]
+            self._send(200, json.dumps(REC.pick(int(qs.get("n", 6)), ex), indent=1))
+        elif path.endswith("/next"):
+            self._send(200, NEXT_PAGE.read_bytes(), "text/html")
         elif path.endswith("/recent"):
             self._send(200, json.dumps(recent_books(int(qs.get("limit", 30))), indent=1))
         elif path in ("/", "/books", "/index.html"):
@@ -440,6 +454,10 @@ class H(BaseHTTPRequestHandler):
                 new_id = add_book(title, authors, b.get("where", ""), b.get("notes", ""),
                                   b.get("isbn", ""), b.get("link", ""))
                 self._send(200, json.dumps({"added": new_id, "title": title}))
+            elif path.endswith("/dismiss"):
+                b = self._body()
+                REC.dismiss(b["key"], b.get("title", ""), b.get("reason", "not interested"))
+                self._send(200, '{"ok":true}')
             elif path.endswith("/delete"):
                 self._send(200, json.dumps({"deleted": delete_book(self._body()["id"])}))
             else:
@@ -469,7 +487,9 @@ def mail_loop():
 def main():
     DATA.mkdir(exist_ok=True)
     init_db()
+    recommend.init()
     LIB.refresh()
+    threading.Thread(target=REC.enrich_loop, daemon=True).start()
     threading.Thread(target=LIB.loop, daemon=True).start()
     threading.Thread(target=mail_loop, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)

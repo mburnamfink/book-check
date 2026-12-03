@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read Next</title>
+<style>
+:root{--bg:#faf8f4;--fg:#222;--mut:#6b6b6b;--card:#fff;--line:#e3ded5;--acc:#3a5a8c;--star:#b07800}
+@media (prefers-color-scheme:dark){:root{--bg:#17171a;--fg:#e8e6e1;--mut:#9a978f;--card:#222226;--line:#34343a;--acc:#8fb0e6;--star:#e0b040}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:720px;margin:0 auto;padding:16px}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:1.3rem;margin:.2rem 0 .6rem}
+a{color:var(--acc)}
+button{padding:10px 14px;font-size:.95rem;border:0;border-radius:8px;background:var(--acc);color:#fff;font-weight:600;cursor:pointer}
+button.sec{background:transparent;color:var(--mut);border:1px solid var(--line);padding:6px 10px;font-size:.82rem;font-weight:500}
+.card{display:grid;grid-template-columns:84px 1fr;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
+.cover{width:84px;height:126px;object-fit:cover;border-radius:4px;background:var(--line)}
+.nocover{width:84px;height:126px;border-radius:4px;background:var(--line);display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:.7rem;text-align:center;padding:4px}
+.t{font-weight:700;font-size:1.05rem;line-height:1.25}
+.a{color:var(--mut);font-size:.9rem;margin:2px 0 6px}
+.meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:.85rem;margin-bottom:8px}
+.pill{border:1px solid var(--line);border-radius:999px;padding:1px 9px;font-weight:600}
+.star{color:var(--star);font-weight:700}
+.mut{color:var(--mut)}
+.sum{font-size:.92rem;margin:0 0 10px}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:.85rem}
+@media (max-width:480px){.card{grid-template-columns:64px 1fr}.cover,.nocover{width:64px;height:96px}}
+footer{color:var(--mut);font-size:.8rem;margin-top:20px}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>What should I read next?</h1>
+  <div><a href="./">← Check a book</a></div>
+</header>
+<button id="shuffle">Shuffle — six more</button>
+<div id="out"><p class="mut">Picking…</p></div>
+<footer id="status"></footer>
+</main>
+<script>
+const base = location.pathname.replace(/next\/?$/, '');
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let shown = [];
+
+function card(p) {
+  const cover = p.cover ? `<img class="cover" src="${esc(p.cover)}" alt="" loading="lazy" onerror="this.outerHTML='<div class=nocover>no cover</div>'">`
+                        : `<div class="nocover">no cover</div>`;
+  const rating = p.rating
+    ? `<span class="star">★ ${p.rating.toFixed(1)}</span> <span class="mut">${p.rating_count.toLocaleString()} ratings · ${esc(p.rating_source)}</span>`
+    : `<span class="mut">no public rating found</span>`;
+  const links = [p.hardcover && `<a href="${esc(p.hardcover)}" target="_blank" rel="noopener">Hardcover</a>`,
+                 p.openlibrary && `<a href="${esc(p.openlibrary)}" target="_blank" rel="noopener">Open Library</a>`,
+                 p.amazon && `<a href="${esc(p.amazon)}" target="_blank" rel="noopener">Amazon</a>`].filter(Boolean).join(' · ');
+  return `<div class="card" data-key="${esc(p.key)}">${cover}<div>
+    <div class="t">${esc(p.title)}</div>
+    <div class="a">${esc(p.authors)}${p.year ? ' · ' + p.year : ''}</div>
+    <div class="meta">${p.where.map(w => `<span class="pill">${esc(w)}</span>`).join('')} ${rating}</div>
+    ${p.notes.length ? `<div class="mut" style="font-size:.8rem;margin-bottom:6px">${esc(p.notes.join('; '))}</div>` : ''}
+    <p class="sum">${p.summary ? esc(p.summary) : '<span class="mut">No summary found.</span>'}</p>
+    <div class="acts">
+      <button class="sec" data-reason="read">Already read</button>
+      <button class="sec" data-reason="not interested">Not interested</button>
+      <span class="mut">${links}</span>
+    </div></div></div>`;
+}
+
+async function load() {
+  $('out').innerHTML = '<p class="mut">Picking… (looking up summaries)</p>';
+  const d = await (await fetch(base + 'suggest?' + new URLSearchParams({exclude: shown.join(',')}))).json();
+  shown = shown.concat(d.picks.map(p => p.key));
+  $('out').innerHTML = d.picks.length ? d.picks.map(card).join('') : '<p>Nothing unread left. Impressive.</p>';
+  window._picks = Object.fromEntries(d.picks.map(p => [p.key, p]));
+  status();
+}
+
+$('out').addEventListener('click', async e => {
+  const reason = e.target.dataset?.reason;
+  if (!reason) return;
+  const el = e.target.closest('.card'), key = el.dataset.key;
+  await fetch(base + 'dismiss', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({key, title: window._picks[key]?.title || '', reason})});
+  el.style.opacity = .35;
+  e.target.parentElement.innerHTML = `<span class="mut">Marked “${esc(reason)}” — won't suggest again.</span>`;
+});
+
+$('shuffle').onclick = load;
+
+function status() {
+  fetch(base + 'suggest-status').then(r => r.json()).then(s => {
+    $('status').textContent = `${s.unread} unread books · ${s.with_metadata} looked up · ${s.rated} with a public rating` +
+      (s.hardcover ? '' : ' · Hardcover not configured (Open Library only)');
+  }).catch(() => {});
+}
+load();
+</script>
+</body>
+</html>
