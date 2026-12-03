@@ -115,7 +115,7 @@ $('shuffle').onclick = load;
 
 function status() {
   fetch(base + 'suggest-status').then(r => r.json()).then(s => {
-    $('status').textContent = `${s.unread} unread books · ${s.with_metadata} looked up · ${s.rated} with a public rating` +
+    $('status').textContent = `${s.unread} unread books · ${s.with_metadata} looked up · ${s.rated} with a public rating · ${s.with_pages} with page counts` +
       (s.hardcover ? '' : ' · Hardcover not configured (Open Library only)');
   }).catch(() => {});
 }

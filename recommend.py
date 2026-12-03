@@ -331,4 +331,6 @@ class Recommender:
         keys = [b["key"] for b in pool]
         meta = self.cached_meta(keys)
         rated = sum(1 for m in meta.values() if public_rating(m)[0])
-        return {"unread": len(pool), "with_metadata": len(meta), "rated": rated, "hardcover": bool(hc_token())}
+        paged = sum(1 for m in meta.values() if pages_of(m))
+        return {"unread": len(pool), "with_metadata": len(meta), "rated": rated, "with_pages": paged,
+                "hardcover": bool(hc_token())}
