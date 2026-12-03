@@ -38,7 +38,7 @@ details summary{cursor:pointer;color:var(--acc);font-weight:600;margin-top:24px}
 <body>
 <main>
 <h1>Do I already own it?</h1>
-<p style="margin:-.6rem 0 1rem"><a href="next">What should I read next? →</a></p>
+<p style="margin:-.6rem 0 1rem"><a id="nextlink" href="next">What should I read next? →</a></p>
 <form id="f">
   <input id="title" name="title" placeholder="Title" autocomplete="off" autofocus required>
   <input id="author" name="author" placeholder="Author (optional, helps)" autocomplete="off">
@@ -71,6 +71,7 @@ details summary{cursor:pointer;color:var(--acc);font-weight:600;margin-top:24px}
 <script>
 const base = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
 const $ = id => document.getElementById(id);
+$('nextlink').href = base + 'next';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const label = {yes:'Yes', maybe:'Maybe', no:'No'};
 
